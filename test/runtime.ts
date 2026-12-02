@@ -55,7 +55,8 @@ test("real OpenCode TUI observes execution, child agents, questions, and errors"
     LANG: "C.UTF-8",
     OC_TMUX_TEST_KEY: "local-test-only",
     OPENCODE_CLI_CONFIG_CONTENT: JSON.stringify({
-      plugins: [localPlugin], attention: { sound: false, notifications: false },
+      plugins: [process.env.OPENCODE_TMUX_TEST_PACKAGE ?? localPlugin],
+      attention: { sound: false, notifications: false },
       highlights: false, tabs: { mode: "on" },
     }),
   };
@@ -148,13 +149,19 @@ test("real OpenCode TUI observes execution, child agents, questions, and errors"
     t.diagnostic(`Sub-second spinner: observed ${frames.size} distinct working frames`);
     finish();
     await until("finished indicator", state, (value) => value === "done");
+    const label = () => tmux("display-message", "-p", "-t", pane, "#{T:window-status-format}");
+    await until("unseen completion dot", label, (value) => value.startsWith("●"));
     t.diagnostic("Real execution: idle → working → done");
 
     const child = await api<SessionInfo>("/api/session", "POST", { parentID: root.id, title: "Background child" });
     await prompt(child.id);
     await until("busy background child", state, (value) => value === "working");
     finish();
-    await until("whole family finished", state, (value) => value === "done");
+    // Newer hosts wake the parent after a child completes; answer that local request too.
+    await until("whole family finished", async () => {
+      finish();
+      return state();
+    }, (value) => value === "done");
     t.diagnostic("A real child session keeps its parent's window busy");
 
     const form = await api<FormInfo>(`/api/session/${root.id}/form`, "POST", {
@@ -199,7 +206,7 @@ test("real OpenCode TUI observes execution, child agents, questions, and errors"
     assert.ok(childPID, "Only kill the OpenCode child of this isolated test pane");
     process.kill(Number(childPID), "SIGKILL");
     await until("crash lease expires", () => tmux("display-message", "-p", "-t", pane,
-      "#{T:window-status-format}"), (label) => !/[!✓✗⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u.test(label));
+      "#{T:window-status-format}"), (label) => !/[!●✓✗⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u.test(label));
     t.diagnostic("An actual SIGKILL cannot leave a stale window indicator");
   } catch (error) {
     t.diagnostic(redact((await tmux("capture-pane", "-p", "-t", serverPane).catch(String)).slice(-2000)));

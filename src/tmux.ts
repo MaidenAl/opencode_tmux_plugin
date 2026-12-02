@@ -12,14 +12,20 @@ export const FORMAT_TOKEN = "#{T:@opencode_tmux_badge}";
 const STATE = "@opencode_tmux_state";
 const HEARTBEAT = "@opencode_tmux_heartbeat";
 const OWNER = "@opencode_tmux_owner";
+const UNREAD = "@opencode_tmux_unread";
 const SPINNER = "@opencode_tmux_spinner";
 const FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+const SEEN_HOOKS = ["session-window-changed", "client-attached", "client-session-changed"];
+const HOOK_INDEX = 186878;
+// -C executes tmux commands, not a shell. A selection acknowledges every split pane.
+const MARK_SEEN = `run-shell -C '#{?window_active_clients,#{P:set-option -p -t #{pane_id} ${UNREAD} 0;},}'`;
 
 // T: evaluates %s at render time. P: aggregates every pane, not just the active one.
-const liveStates = `#{P:#{?#{&&:#{!=:#{pane_dead},1},#{e|>=:#{${HEARTBEAT}},#{e|-:%s,${LEASE_SECONDS}}}},#{${STATE}},}}`;
+const paneState = `#{?#{&&:#{==:#{${STATE}},done},#{${UNREAD}}},unread,#{${STATE}}}`;
+const liveStates = `#{P:#{?#{&&:#{!=:#{pane_dead},1},#{e|>=:#{${HEARTBEAT}},#{e|-:%s,${LEASE_SECONDS}}}},${paneState},}}`;
 const spinner = `#{${SPINNER}}`;
 const BADGE = [
-  ["done", "✓"], ["error", "✗"], ["working", spinner], ["attention", "!"],
+  ["done", "✓"], ["unread", "●"], ["error", "✗"], ["working", spinner], ["attention", "!"],
 ].reduce((rest, [status, icon]) => `#{?#{m:*${status}*,${liveStates}},${icon},${rest}}`, "");
 
 export interface TmuxTarget {
@@ -70,12 +76,15 @@ export class TmuxStatus {
     }
     const panes = (await bridge.run("list-panes", "-a", "-F", "#{pane_id}")).split("\n");
     for (const pane of panes) {
-      for (const option of [STATE, HEARTBEAT, OWNER]) {
+      for (const option of [STATE, HEARTBEAT, OWNER, UNREAD]) {
         await bridge.run("set-option", "-pqu", "-t", pane, option);
       }
     }
     await bridge.run("set-option", "-gqu", "@opencode_tmux_badge");
     await bridge.run("set-option", "-gqu", SPINNER);
+    for (const hook of SEEN_HOOKS) {
+      await bridge.run("set-hook", "-gu", `${hook}[${HOOK_INDEX}]`);
+    }
     await bridge.refresh();
   }
 
@@ -86,6 +95,9 @@ export class TmuxStatus {
 
   private async ensureFormats(): Promise<void> {
     await this.run("set-option", "-g", "@opencode_tmux_badge", BADGE);
+    for (const hook of SEEN_HOOKS) {
+      await this.run("set-hook", "-g", `${hook}[${HOOK_INDEX}]`, MARK_SEEN);
+    }
     for (const scope of ["-gw", "-w"]) {
       for (const option of ["window-status-format", "window-status-current-format"]) {
         const target = scope === "-w" ? ["-t", this.target.pane] : [];
@@ -123,9 +135,11 @@ export class TmuxStatus {
       const { pane } = this.target;
       const heartbeat = Math.floor(now / 1000);
       const frame = FRAMES[Math.floor(now / REFRESH_MS) % FRAMES.length];
+      // Repeated heartbeats keep an acknowledgement; only a new completion rearms it.
+      const unread = status === "done" ? `#{?#{==:#{${STATE}},done},#{${UNREAD}},1}` : "0";
       // -F runs tmux commands, never a shell. The owner token also guards hot reloads.
       await this.run("if-shell", "-F", "-t", pane, `#{==:#{${OWNER}},${this.owner}}`,
-        `set-option -p -t ${pane} ${STATE} ${status}; set-option -p -t ${pane} ${HEARTBEAT} ${heartbeat}; set-option -g ${SPINNER} ${frame}`,
+        `set-option -pF -t ${pane} ${UNREAD} '#{?window_active_clients,0,${unread}}'; set-option -p -t ${pane} ${STATE} ${status}; set-option -p -t ${pane} ${HEARTBEAT} ${heartbeat}; set-option -g ${SPINNER} ${frame}`,
         ...this.clients.flatMap((client) => [";", "refresh-client", "-S", "-t", client]));
     });
     return this.pending;
@@ -137,7 +151,7 @@ export class TmuxStatus {
     this.pending = this.pending.catch(() => {}).then(async () => {
       const { pane } = this.target;
       await this.run("if-shell", "-F", "-t", pane, `#{==:#{${OWNER}},${this.owner}}`,
-        [STATE, HEARTBEAT, OWNER].map((option) => `set-option -pu -t ${pane} ${option}`).join("; "));
+        [STATE, HEARTBEAT, OWNER, UNREAD].map((option) => `set-option -pu -t ${pane} ${option}`).join("; "));
       await this.refresh();
     });
     return this.pending;
