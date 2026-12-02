@@ -181,7 +181,7 @@ exec '${realTmux.replaceAll("'", "'\\''")}' "$@"
   for (const { scope, option, base } of formats) {
     assert.equal(await f.tmux("show-options", ...scope, "-qv", option), FORMAT_TOKEN + base);
   }
-  assert.equal(await f.label(), "✓LOCAL 0:Agents");
+  assert.equal(await f.label(), "●LOCAL 0:Agents");
   await bridge.close();
 });
 

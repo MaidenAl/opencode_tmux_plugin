@@ -46,7 +46,7 @@ Add the versioned GitHub package to the existing `plugins` array in
 ```json
 {
   "$schema": "https://opencode.ai/v2/cli.json",
-  "plugins": ["github:MaidenAl/opencode_tmux_plugin#v0.2.0"]
+  "plugins": ["github:MaidenAl/opencode_tmux_plugin#v0.2.1"]
 }
 ```
 
@@ -131,7 +131,7 @@ local formats stay blank.
    server, with Node.js 24 installed and a temporary source checkout:
 
    ```sh
-   git clone --branch v0.2.0 https://github.com/MaidenAl/opencode_tmux_plugin.git
+   git clone --branch v0.2.1 https://github.com/MaidenAl/opencode_tmux_plugin.git
    cd opencode_tmux_plugin
    npm run tmux:uninstall
    ```
@@ -194,7 +194,7 @@ npm run test:runtime
 To verify a published package instead of the local distributable, run:
 
 ```sh
-OPENCODE_TMUX_TEST_PACKAGE=github:MaidenAl/opencode_tmux_plugin#v0.2.0 npm run test:runtime
+OPENCODE_TMUX_TEST_PACKAGE=github:MaidenAl/opencode_tmux_plugin#v0.2.1 npm run test:runtime
 ```
 
 See [SECURITY.md](SECURITY.md) for the development dependency audit.

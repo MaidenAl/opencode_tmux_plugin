@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 — 2026-12-02
+
+### Fixed
+- Empty tmux format reads no longer replace window names with a badge-only
+  label. Intentionally blank global and local formats remain blank.
+- Consolidated the window-format fix and unread completion indicators on `main`.
+
 ## 0.2.0 — 2026-12-02
 
 ### Added
