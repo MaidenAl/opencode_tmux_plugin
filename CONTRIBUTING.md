@@ -7,7 +7,7 @@ existing tmux formatting and unrelated OpenCode configuration.
 
 Use Node.js 24 and npm 11.17.0. On Linux, install tmux and util-linux (for
 `script`); the integration tests require both on `PATH`. The currently verified
-host versions are OpenCode 2.2.6 and tmux 3.5a.
+host versions are OpenCode 2.4.3 and tmux 3.5a.
 
 ```sh
 git clone https://github.com/MaidenAl/opencode_tmux_plugin.git
@@ -21,7 +21,8 @@ npm test
 If contributing through a fork, clone your fork instead. Dependency lifecycle
 scripts are intentionally disabled by `.npmrc`; do not enable them globally or
 use forced audit fixes. The lockfile pins the development SDK to the tested
-OpenCode version. See [SECURITY.md](SECURITY.md) for known development-only
+OpenCode 2.2.6 API for compatibility; the runtime host is tested separately.
+See [SECURITY.md](SECURITY.md) for scoped development-only overrides and
 dependency advisories.
 
 ## Tests
@@ -39,7 +40,7 @@ own sessions. It does not attach to your tmux server. There is no build step
 or separate lint command.
 
 For changes to the plugin lifecycle, SDK integration, or tmux behavior, also run
-`npm run test:runtime` on Linux with `opencode` 2.2.6 and `ps` on `PATH`. It uses
+`npm run test:runtime` on Linux with `opencode` 2.4.3 and `ps` on `PATH`. It uses
 isolated HOME/XDG directories, a private server, and a localhost mock model: no
 personal credentials or paid model calls are needed. It tests normal shutdown
 and kills only the OpenCode process it created to verify crash cleanup. GitHub

@@ -36,6 +36,90 @@ test("only a valid tmux environment enables the bridge", () => {
   });
 });
 
+test("unseen completions stay unread until a client views the window, then rearm for the next run", async (t) => {
+  const f = await fixture(t);
+  const other = await f.tmux("new-window", "-n", "Other", "-P", "-F", "#{pane_id}", "sleep 300");
+  const bridge = await TmuxStatus.connect({ socket: f.socket, pane: f.pane });
+  t.after(() => bridge.close().catch(() => {}));
+  await bridge.publish("working");
+  await bridge.publish("done");
+  assert.match(await f.label(), /^●0:Agents/u);
+  await bridge.publish("done");
+  assert.match(await f.label(), /^●0:Agents/u, "Heartbeats do not acknowledge completions");
+  await f.tmux("select-window", "-t", f.pane);
+  assert.match(await f.label(), /^●0:Agents/u, "A detached session is not a viewer");
+  await f.tmux("select-window", "-t", other);
+
+  const socket = "'" + f.socket.replaceAll("'", "'\\''") + "'";
+  const client = spawn("script", ["-q", "-c", `tmux -S ${socket} attach-session -t plugin-test`, "/dev/null"], {
+    env: { ...process.env, TMUX: "", TERM: "xterm-256color" },
+  });
+  client.stdout.resume();
+  client.stderr.resume();
+  t.after(() => { client.kill("SIGTERM"); });
+  await once(client, "spawn");
+  for (let i = 0; i < 50; i++) {
+    if (await f.tmux("list-clients", "-F", "#{client_name}")) break;
+    await delay(20);
+  }
+  assert.ok(await f.tmux("list-clients", "-F", "#{client_name}"));
+  assert.match(await f.label(), /^●0:Agents/u);
+  await f.tmux("select-window", "-t", f.pane);
+  assert.match(await f.label(), /^✓0:Agents/u, "Selection acknowledges immediately, without a heartbeat");
+  await bridge.publish("done");
+  await f.tmux("select-window", "-t", other);
+  assert.match(await f.label(), /^✓0:Agents/u, "Leaving the window does not rearm the dot");
+  await bridge.publish("working");
+  await bridge.publish("done");
+  assert.match(await f.label(), /^●0:Agents/u, "A later completion is unread again");
+  await f.tmux("select-window", "-t", f.pane);
+  await bridge.publish("working");
+  await bridge.publish("done");
+  assert.match(await f.label(), /^✓0:Agents/u, "Completion while viewed is already seen");
+  await f.tmux("select-window", "-t", other);
+  assert.match(await f.label(), /^✓0:Agents/u);
+
+  const second = await f.tmux("split-window", "-d", "-t", f.pane, "-P", "-F", "#{pane_id}", "sleep 300");
+  const secondBridge = await TmuxStatus.connect({ socket: f.socket, pane: second });
+  t.after(() => secondBridge.close().catch(() => {}));
+  await bridge.publish("working");
+  await bridge.publish("done");
+  await secondBridge.publish("done");
+  await f.tmux("select-window", "-t", f.pane);
+  assert.match(await f.label(), /^✓0:Agents/u, "Selection acknowledges all completed split panes");
+  await f.tmux("select-window", "-t", other);
+  await bridge.publish("working");
+  await bridge.publish("done");
+  await f.tmux("new-session", "-d", "-s", "other-session", "sleep 300");
+  const clientName = await f.tmux("list-clients", "-F", "#{client_name}");
+  await f.tmux("switch-client", "-c", clientName, "-t", "other-session");
+  await f.tmux("select-window", "-t", f.pane);
+  assert.match(await f.label(), /^●0:Agents/u, "The client is viewing another session");
+  await f.tmux("switch-client", "-c", clientName, "-t", "plugin-test");
+  assert.match(await f.label(), /^✓0:Agents/u, "Switching back to the session acknowledges it");
+});
+
+test("unread completions follow panes and do not hide higher-priority states", async (t) => {
+  const f = await fixture(t);
+  const second = await f.tmux("split-window", "-d", "-t", f.pane, "-P", "-F", "#{pane_id}", "sleep 300");
+  const first = await TmuxStatus.connect({ socket: f.socket, pane: f.pane });
+  const next = await TmuxStatus.connect({ socket: f.socket, pane: second });
+  t.after(() => Promise.all([first.close(), next.close()]).catch(() => {}));
+  await first.publish("done");
+  assert.match(await f.label(), /^●0:Agents/u);
+  for (const [status, icon] of [["error", "✗"], ["attention", "!"]] as const) {
+    await next.publish(status);
+    assert.ok((await f.label()).startsWith(icon));
+  }
+  await next.publish("working");
+  assert.match(await f.label(), /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
+  const destination = await f.tmux("new-window", "-d", "-n", "Moved", "-P", "-F", "#{pane_id}", "sleep 300");
+  await f.tmux("join-pane", "-d", "-s", f.pane, "-t", destination);
+  assert.match(await f.label(destination), /^●1:Moved/u);
+  await first.close();
+  assert.doesNotMatch(await f.label(destination), /[●✓]/u);
+});
+
 test("formats preserve names/styles, install once, and stay blank in unrelated windows", async (t) => {
   const f = await fixture(t);
   const base = "#[fg=blue]#I:#W#{window_flags}";
@@ -44,9 +128,9 @@ test("formats preserve names/styles, install once, and stay blank in unrelated w
   const bridge = await TmuxStatus.connect({ socket: f.socket, pane: f.pane });
   assert.equal(await f.label(), "#[fg=blue]0:Agents*");
   await bridge.publish("done");
-  assert.equal(await f.label(), "✓#[fg=blue]0:Agents*");
+  assert.equal(await f.label(), "●#[fg=blue]0:Agents*");
   assert.equal(await f.tmux("display-message", "-p", "-t", f.pane,
-    "#{T:window-status-current-format}"), "✓LOCAL Agents");
+    "#{T:window-status-current-format}"), "●LOCAL Agents");
   await bridge.publish("working");
   assert.match(await f.label(), /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]#\[fg=blue\]0:Agents\*$/u);
   assert.equal(await f.tmux("show-options", "-gwqv", "window-status-format"), FORMAT_TOKEN + base);
@@ -68,12 +152,12 @@ test("every pane contributes and indicators automatically follow pane moves", as
   assert.match(await f.label(), /^!0:Agents/u);
   const destination = await f.tmux("new-window", "-d", "-n", "Moved", "-P", "-F", "#{pane_id}", "sleep 300");
   await f.tmux("join-pane", "-d", "-s", second, "-t", destination);
-  assert.match(await f.label(), /^✓0:Agents/u);
+  assert.match(await f.label(), /^●0:Agents/u);
   assert.match(await f.label(destination), /^!1:Moved/u);
   await f.tmux("rename-window", "-t", destination, "Renamed");
   assert.match(await f.label(destination), /^!1:Renamed/u);
   await secondBridge.close();
-  assert.doesNotMatch(await f.label(destination), /[!✓⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
+  assert.doesNotMatch(await f.label(destination), /[!●✓⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
   await firstBridge.close();
 });
 
@@ -84,7 +168,7 @@ test("expired heartbeats cannot leave a false busy or finished indicator", async
     await bridge.publish(status);
     await f.tmux("set-option", "-p", "-t", f.pane, "@opencode_tmux_heartbeat",
       String(Math.floor(Date.now() / 1000) - LEASE_SECONDS - 1));
-    assert.doesNotMatch(await f.label(), /[!✓✗⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
+    assert.doesNotMatch(await f.label(), /[!●✓✗⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
   }
   await bridge.close();
 });
@@ -105,7 +189,7 @@ test("intentional spacing in existing formats is preserved", async (t) => {
   await f.tmux("set-option", "-gw", "window-status-format", base);
   const bridge = await TmuxStatus.connect({ socket: f.socket, pane: f.pane });
   await bridge.publish("done");
-  assert.equal(await f.label(), "✓  Agents  ");
+  assert.equal(await f.label(), "●  Agents  ");
   await bridge.close();
   assert.equal(await f.label(), "  Agents  ");
 });
@@ -118,9 +202,9 @@ test("existing trailing indicators migrate to a single compact prefix", async (t
   const bridge = await TmuxStatus.connect({ socket: f.socket, pane: f.pane });
   await bridge.publish("done");
   await bridge.publish("done");
-  assert.equal(await f.label(), "✓0:Agents");
+  assert.equal(await f.label(), "●0:Agents");
   assert.equal(await f.tmux("display-message", "-p", "-t", f.pane,
-    "#{T:window-status-current-format}"), "✓0:Agents");
+    "#{T:window-status-current-format}"), "●0:Agents");
   assert.equal(await f.tmux("show-options", "-gwqv", "window-status-format"), token + "#I:#W");
   await bridge.close();
 });
@@ -132,6 +216,7 @@ test("uninstall removes only plugin-owned formatting and pane options", async (t
   await f.tmux("set-option", "-gw", "window-status-format", base);
   await f.tmux("set-option", "-w", "-t", f.pane, "window-status-current-format", local);
   await f.tmux("set-option", "-p", "-t", f.pane, "@user_setting", "keep me");
+  await f.tmux("set-hook", "-g", "session-window-changed[42]", "set-option -g @user_hook kept");
   const bridge = await TmuxStatus.connect({ socket: f.socket, pane: f.pane });
   await bridge.publish("done");
   await bridge.close();
@@ -143,6 +228,10 @@ test("uninstall removes only plugin-owned formatting and pane options", async (t
   assert.equal(await f.tmux("show-options", "-pqv", "-t", f.pane, "@user_setting"), "keep me");
   assert.equal(await f.tmux("show-options", "-gqv", "@opencode_tmux_badge"), "");
   assert.equal(await f.tmux("show-options", "-gqv", "@opencode_tmux_spinner"), "");
+  assert.equal(await f.tmux("show-options", "-pqv", "-t", f.pane, "@opencode_tmux_unread"), "");
+  const hooks = await f.tmux("show-hooks", "-g");
+  assert.match(hooks, /session-window-changed\[42\].*@user_hook kept/u);
+  assert.doesNotMatch(hooks, /@opencode_tmux_unread/u);
 });
 
 test("working frames advance every 200ms independently of tmux's seconds clock", async (t) => {
