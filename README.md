@@ -117,6 +117,9 @@ overrides when needed. Window names, existing formatting/spacing, colors,
 picked up on the next heartbeat. A custom status bar that bypasses tmux's normal
 window-status formats needs its own integration. The icon has no added space
 before the window number; existing trailing indicators are migrated automatically.
+Empty format reads are left untouched and retried on the next heartbeat, rather
+than replacing labels with a badge-only format. Intentionally blank global and
+local formats stay blank.
 
 ## Disable / remove
 
@@ -144,6 +147,11 @@ options and indexed hooks; it preserves the rest of your formatting. Nothing is 
   no indicator; start an execution to check it. tmux must be on `PATH`.
 - **A custom status bar hides indicators:** themes that bypass tmux's standard
   window-status formats must include `#{T:@opencode_tmux_badge}` themselves.
+- **Window names disappeared but indicators remain:** update the plugin and run
+  `/reload` in every running TUI. Previously lost formatting cannot be recovered
+  automatically; restore the affected format from your theme or tmux config.
+  For the stock inactive-window labels, `tmux set-option -gwu window-status-format`
+  restores tmux's default; the plugin adds its indicator on the next heartbeat.
 - **Symbols are missing or misaligned:** use a terminal font with the Unicode
   braille, dot, and checkmark/cross glyphs used above.
 - **An indicator briefly remains after a crash:** leases expire after five

@@ -102,8 +102,8 @@ export class TmuxStatus {
       for (const option of ["window-status-format", "window-status-current-format"]) {
         const target = scope === "-w" ? ["-t", this.target.pane] : [];
         const format = await this.run("show-options", scope, "-qv", ...target, option);
-        // An absent local override must keep inheriting the global theme.
-        if (scope === "-w" && !format) continue;
+        // Missing stdout must never overwrite labels; intentional blanks also stay blank.
+        if (!format) continue;
         const updated = FORMAT_TOKEN + format.replaceAll(FORMAT_TOKEN, "");
         if (format !== updated) {
           await this.run("set-option", scope, ...target, option, updated);
