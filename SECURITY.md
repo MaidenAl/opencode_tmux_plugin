@@ -14,11 +14,12 @@ time. Ordinary bugs can be reported through the issue tracker.
 
 ## Data handling and test isolation
 
-The plugin publishes only a fixed state, spinner glyph, heartbeat timestamp,
+The plugin publishes only a fixed state, unread flag, spinner glyph, heartbeat timestamp,
 and owner token to its own tmux socket. It does not read agent transcripts, access credentials,
 call a model, or send telemetry. Pane IDs/statuses are validated; subprocesses
 use `execFile` with a bounded timeout. `if-shell -F` evaluates a tmux format and
 executes fixed tmux commands, not a system shell.
+Selection hooks use `run-shell -C`, which also executes tmux commands only.
 
 The local runtime tests intentionally use a localhost mock model and temporary
 server credentials. They sanitize the child environment, isolate HOME/XDG and
@@ -26,27 +27,44 @@ tmux sockets, redact passwords from diagnostics, and allow only the test model.
 Cleanup targets directories/sockets created by that test invocation, never an
 inherited tmux server or the user's OpenCode database.
 
-## Dependency audit — 2026-11-09
+## Dependency audit — 2026-12-02
 
-`npm audit` against the lockfile reports **0 critical, 0 high, 24 moderate**
+`npm audit` against the lockfile reports **0 critical, 0 high, 18 moderate**
 findings, counting affected transitive packages. The underlying advisories are:
 
 - `glob`: [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)
   — cancellation bypass can continue filesystem traversal.
+- `glob`: [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)
+  — ignore-pattern brace expansion lacks a resource limit.
 - `minimatch`: [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)
   — pathological glob patterns can amplify resource consumption.
+- `minimatch`: [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)
+  — escaping can match more or less than the literal input.
 
 These enter through the pinned **development-only OpenCode SDK 2.2.6** dependency
 tree. This plugin does not import either API or accept glob patterns. The runtime
 test verifies that the distributable works without the development dependencies;
-OpenCode supplies the TUI SDK and Solid runtime. npm reports no fix within the
-SDK's supported dependency graph. Do not force-upgrade or override the host SDK
-to silence the audit.
+OpenCode supplies the TUI SDK and Solid runtime. npm cannot fix all remaining
+moderate findings within the SDK's pinned dependency graph.
+
+The project scopes development-only overrides under `@opencode/plugin` for
+`cross-spawn` 7.1.2, `tar` 8.0.2, and `ws` 8.23.0. These patch the Windows batch
+command-injection, archive extraction, and WebSocket resource-exhaustion
+advisories found during this release. Node 24 supports their engine requirements.
+Clean installation, type checking, and integration tests verify this development
+tree. npm applies overrides only in the root project; these do not override the
+user's OpenCode host dependencies. The runtime test separately checks the host
+integration without developer `node_modules`.
+
+The development SDK is used for type checking, not its package-management
+utilities. In particular, tar 8 has a different archive API; those SDK archive
+utilities are not supported or exercised in this overridden development tree.
+Do not use this tree as an OpenCode application installation.
 
 `npm audit --omit=dev` reports **0 vulnerabilities**.
 
 **Disposition:** deferred, no identified vulnerable call path in the plugin.
-Review by **2026-11-22**, or immediately on an OpenCode SDK update. Re-run the
+Review by **2026-12-16**, or immediately on an OpenCode SDK update. Re-run the
 audit and runtime tests before distributing a new version. This is not a claim
 that OpenCode's own dependency tree is vulnerability-free.
 

@@ -7,7 +7,7 @@ Automatic, per-window agent indicators for **OpenCode V2**. No hard-coded window
 names, screen scraping, monitoring daemon, or model/API calls.
 
 ```text
-⠋1:Backend    ✓2:Frontend    !3:Review    ✗4:Tests
+⠋1:Backend    ●2:Frontend    ✓3:Docs    !4:Review    ✗5:Tests
 ```
 
 See which OpenCode windows are working, finished, or waiting for you without
@@ -19,45 +19,41 @@ background subagents, and preserve your existing tmux theme.
 | `⠋` (animated) | Working; spinner advances every 200 ms (five updates per second) |
 | `!` | Waiting for a permission or an answer |
 | `✗` | The latest execution failed |
-| `✓` | Execution finished; stays until the next run |
+| `●` | Execution finished in an unseen window; select it to acknowledge |
+| `✓` | Finished and seen; stays until the next run |
 | None | No tracked work, a new idle session, or an interrupted run |
 
-Priority is **attention → working → error → done**. A checkmark means the run
-ended, not that its work is correct or its tests passed.
+Priority is **attention → working → error → unread → seen**. A completion symbol
+means the run ended, not that its work is correct or its tests passed.
+
+Selecting a tmux window by mouse or keyboard changes `●` to `✓` for every
+completed split pane in that window. Completions in a window already viewed by
+an attached client show `✓` directly. Switching away does not restore the dot;
+the next unseen completion does. A detached session does not count as a viewer.
+This acknowledgement is per tmux window, not per OpenCode session tab or client.
 
 ## Quick start
 
-Tested with **OpenCode 2.2.6** and **tmux 3.5a on Linux**. The plugin runs in
+Tested with **OpenCode 2.4.3** and **tmux 3.5a on Linux**. The plugin runs in
 OpenCode itself: no build step, npm installation, or separate Node process is
 needed to use it.
 
-### 1. Clone the plugin
+### Install from GitHub
 
-```sh
-git clone https://github.com/MaidenAl/opencode_tmux_plugin.git "$HOME/.local/share/opencode_tmux_plugin"
-```
-
-This is a source installation; the plugin is **not published to npm**. Keep the
-clone in place while using it. A Unicode-capable terminal font is needed for the
-spinner and status symbols. Other OpenCode/tmux versions and operating systems
-have not been verified.
-
-### 2. Enable it in OpenCode
-
-Add the clone's **absolute path** to the existing `plugins` array in
+Add the versioned GitHub package to the existing `plugins` array in
 `~/.config/opencode/cli.json` (or `$XDG_CONFIG_HOME/opencode/cli.json`):
 
 ```json
 {
   "$schema": "https://opencode.ai/v2/cli.json",
-  "plugins": ["/home/YOUR_USERNAME/.local/share/opencode_tmux_plugin"]
+  "plugins": ["github:MaidenAl/opencode_tmux_plugin#v0.2.0"]
 }
 ```
 
-Replace `/home/YOUR_USERNAME` with your home directory (for example,
-`/Users/YOUR_USERNAME` on macOS); the JSON example is not a literal install path.
-Use `printf '%s\n' "$HOME/.local/share/opencode_tmux_plugin"` to print yours.
-Do not rely on shell variables or `~` being expanded inside JSON.
+OpenCode downloads and manages the package from GitHub; no local source checkout
+is needed. The plugin is **not published to npm**. A Unicode-capable terminal
+font is needed for the spinner and status symbols. Other operating systems and
+tmux versions have not been verified.
 
 **Merge the entry; do not replace your other settings or plugins.** CLI config
 reloads automatically; `/reload` can force a reload. No server restart is needed.
@@ -66,13 +62,14 @@ Launch OpenCode normally inside tmux. Outside tmux, this plugin does nothing.
 Enabling it here applies globally for your user; no project configuration is
 necessary.
 
+For development, a local clone's absolute directory path can still be used
+instead of the GitHub entry. Do not configure both copies.
+
 ### Updating
 
-```sh
-git -C "$HOME/.local/share/opencode_tmux_plugin" pull --ff-only
-```
-
-Then run `/reload` in each running OpenCode TUI to load the updated plugin.
+Change the tag in `cli.json` to the desired release. Config reloads automatically;
+`/reload` can force a reload. For automatic updates within the 0.2 series, use
+`github:MaidenAl/opencode_tmux_plugin#semver:~0.2.0` instead of an exact tag.
 
 ## What is tracked
 
@@ -96,7 +93,7 @@ discovery remain on a one-second maintenance interval, not every animation
 frame. Updates and client refreshes share a single tmux command invocation per
 frame. The plugin does not poll session status or inspect terminal output.
 
-tmux options hold only a fixed state, spinner glyph, timestamp, and
+tmux options hold only a fixed state, unread flag, spinner glyph, timestamp, and
 reload-ownership token; no prompts, session titles, file contents, or credentials
 are written to tmux.
 Socket paths and pane IDs come from `TMUX` / `TMUX_PANE`. Commands use argument
@@ -107,6 +104,11 @@ pane's options are cleared. On a crash, a stale lease becomes invisible after
 five seconds **at the next status redraw** (up to your `status-interval` later).
 Dead panes are excluded immediately. Hot-reload ownership prevents an old
 instance's cleanup from clearing a new instance's status.
+
+Namespaced pane flags track unseen completions, so they follow pane moves too.
+Indexed `session-window-changed`, `client-attached`, and `client-session-changed`
+hooks acknowledge completions immediately without replacing your existing hook
+entries. These execute tmux commands only, never system-shell commands.
 
 The plugin prepends `#{T:@opencode_tmux_badge}` to the global
 `window-status-format` and `window-status-current-format`, and to existing local
@@ -123,26 +125,27 @@ before the window number; existing trailing indicators are migrated automaticall
    remain in the running tmux server.
 3. To remove that reference and all plugin-owned options too, **after disabling
    the plugin in every TUI**, run this from a shell inside the intended tmux
-   server, with Node.js 24 installed:
+   server, with Node.js 24 installed and a temporary source checkout:
 
    ```sh
-   cd "$HOME/.local/share/opencode_tmux_plugin"
+   git clone --branch v0.2.0 https://github.com/MaidenAl/opencode_tmux_plugin.git
+   cd opencode_tmux_plugin
    npm run tmux:uninstall
    ```
 
 The removal command touches only this plugin's format reference and namespaced
-options; it preserves the rest of your formatting. Nothing is persisted in
+options and indexed hooks; it preserves the rest of your formatting. Nothing is persisted in
 `.tmux.conf`, so restarting a tmux server also clears the integration.
 
 ## Troubleshooting
 
-- **No indicator:** launch OpenCode inside tmux and check that the absolute path
-  in `cli.json` points to the clone containing `package.json`. Idle sessions have
+- **No indicator:** launch OpenCode inside tmux and check that the GitHub package
+  in `cli.json` has installed successfully. Idle sessions have
   no indicator; start an execution to check it. tmux must be on `PATH`.
 - **A custom status bar hides indicators:** themes that bypass tmux's standard
   window-status formats must include `#{T:@opencode_tmux_badge}` themselves.
 - **Symbols are missing or misaligned:** use a terminal font with the Unicode
-  braille and checkmark/cross glyphs used above.
+  braille, dot, and checkmark/cross glyphs used above.
 - **An indicator briefly remains after a crash:** leases expire after five
   seconds, but the visible bar clears only at the next tmux status redraw.
 - **“Could not update tmux status” warning:** check the tmux server/socket is
@@ -171,13 +174,20 @@ npm run test:runtime
   tabs, nested subagents, and clearing old child failures.
 - Integration tests create private tmux sockets under `/tmp/opencode`, verifying
   multiple panes, pane moves/renames, format preservation, lease expiry,
-  reload ownership, removal, and actual sub-second redraws in an attached terminal.
+  unread acknowledgements, reload ownership, removal, and actual sub-second
+  redraws in an attached terminal.
 - The runtime test requires `opencode` and Linux `ps` on `PATH`. It copies only
   the distributable (no `node_modules`), launches a real OpenCode server/TUI in a
   private tmux session, uses separate HOME/XDG directories, and supplies a local
   mock model. It verifies execution, child sessions, questions, permission
   approval, provider errors, normal exit, and an actual SIGKILL. It uses **no
   personal credentials or paid models** and removes its own test environment.
+
+To verify a published package instead of the local distributable, run:
+
+```sh
+OPENCODE_TMUX_TEST_PACKAGE=github:MaidenAl/opencode_tmux_plugin#v0.2.0 npm run test:runtime
+```
 
 See [SECURITY.md](SECURITY.md) for the development dependency audit.
 
