@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { TmuxStatus, targetFromEnvironment, FORMAT_TOKEN, LEASE_SECONDS } from "../src/tmux.ts";
+import { TmuxStatus, targetFromEnvironment, FORMAT_TOKEN, LEASE_SECONDS, HEARTBEAT_MS } from "../src/tmux.ts";
 
 const exec = promisify(execFile);
 
@@ -21,7 +21,7 @@ async function fixture(t: TestContext) {
   const pane = await tmux("-f", "/dev/null", "new-session", "-d", "-s", "plugin-test",
     "-n", "Agents", "-P", "-F", "#{pane_id}", "sleep 300");
   return {
-    tmux, socket, pane,
+    tmux, socket, pane, directory,
     label: (id = pane) => tmux("display-message", "-p", "-t", id, "#{T:window-status-format}"),
   };
 }
@@ -54,6 +54,68 @@ test("formats preserve names/styles, install once, and stay blank in unrelated w
   assert.equal(await f.label(other), "#[fg=blue]1:Unrelated");
   await bridge.close();
   assert.equal(await f.label(), "#[fg=blue]0:Agents*");
+});
+
+test("empty format reads cannot erase existing global or local labels", async (t) => {
+  const f = await fixture(t);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const bridge = await TmuxStatus.connect({ socket: f.socket, pane: f.pane });
+  const formats = [
+    { scope: ["-gw"], option: "window-status-format", base: "#[fg=blue]#I:#W#{window_flags}" },
+    { scope: ["-gw"], option: "window-status-current-format", base: "  ACTIVE #I:#W  " },
+    { scope: ["-w", "-t", f.pane], option: "window-status-format", base: "LOCAL #I:#W" },
+    { scope: ["-w", "-t", f.pane], option: "window-status-current-format", base: "#[bold]LOCAL ACTIVE #W" },
+  ];
+  for (const { scope, option, base } of formats) {
+    await f.tmux("set-option", ...scope, option, base);
+  }
+
+  // Simulate a successful subprocess losing stdout, without changing tmux's options.
+  const realTmux = (await exec("sh", ["-c", "command -v tmux"])).stdout.trim();
+  await writeFile(`${f.directory}/tmux`, `#!/bin/sh
+case "$*" in
+  *show-options*window-status*format*) exit 0 ;;
+esac
+exec '${realTmux.replaceAll("'", "'\\''")}' "$@"
+`, { mode: 0o755 });
+  const path = process.env.PATH;
+  try {
+    process.env.PATH = `${f.directory}:${path}`;
+    t.mock.timers.tick(HEARTBEAT_MS);
+    await bridge.publish("done");
+  } finally {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+  }
+  for (const { scope, option, base } of formats) {
+    assert.equal(await f.tmux("show-options", ...scope, "-qv", option), base);
+  }
+  assert.equal(await f.label(), "LOCAL 0:Agents");
+
+  t.mock.timers.tick(HEARTBEAT_MS);
+  await bridge.publish("done");
+  for (const { scope, option, base } of formats) {
+    assert.equal(await f.tmux("show-options", ...scope, "-qv", option), FORMAT_TOKEN + base);
+  }
+  assert.equal(await f.label(), "✓LOCAL 0:Agents");
+  await bridge.close();
+});
+
+test("intentionally empty global and local formats stay empty", async (t) => {
+  const f = await fixture(t);
+  for (const scope of [["-gw"], ["-w", "-t", f.pane]]) {
+    for (const option of ["window-status-format", "window-status-current-format"]) {
+      await f.tmux("set-option", ...scope, option, "");
+    }
+  }
+  const bridge = await TmuxStatus.connect({ socket: f.socket, pane: f.pane });
+  await bridge.publish("done");
+  for (const scope of [["-gw"], ["-w", "-t", f.pane]]) {
+    for (const option of ["window-status-format", "window-status-current-format"]) {
+      assert.equal(await f.tmux("show-options", ...scope, "-qv", option), "");
+    }
+  }
+  await bridge.close();
 });
 
 test("every pane contributes and indicators automatically follow pane moves", async (t) => {
